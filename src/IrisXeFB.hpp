@@ -2,6 +2,8 @@
 #ifndef IRISXE_FB_HPP
 #define IRISXE_FB_HPP
 
+#include <IOKit/IOLocks.h>
+#include "IrisXeOledBrightness.hpp"
 #include <IOKit/graphics/IOFramebuffer.h>
 #include <IOKit/pci/IOPCIDevice.h>
 #include <IOKit/IOPlatformExpert.h>
@@ -37,6 +39,12 @@ private:
     IODisplayModeID   currentMode;
 
     IrisXeBacklight  *backlight = nullptr;
+    friend class IrisXeOledBus;
+    IOLock *oledLock = nullptr;
+    IrisXeOledBrightness oledPanel;
+    bool oledAwake = false;
+    bool oledSet(UInt32 level, UInt32 maximum);
+    void oledPower(bool awake);
 
     // Display power (DPMS): 0 off, 1 dim, 2 on
     UInt32            powerState = 2;

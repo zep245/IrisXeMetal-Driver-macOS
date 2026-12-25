@@ -12,6 +12,7 @@
 #include <string.h>
 #include <libkern/libkern.h>
 #include <IOKit/IODeviceTreeSupport.h>
+#include <sys/sysctl.h>
 
 #define LOG(fmt, ...) IOLog("IrisXeFB: " fmt "\n", ##__VA_ARGS__)
 
@@ -927,6 +928,8 @@ UInt32 IrisXeFB::refreshFixed(const IODetailedTimingInformationV2 *t) const {
 
 // ---------------------------------------------------------------- backlight
 
+#include "IrisXeOledBrightness.inc"
+
 bool IrisXeFB::backlightAvailable() const {
     return mmio && (readReg(TGL_BLC_PWM_CTL1) & (1u << 31)) && readReg(TGL_BLC_PWM_FREQ1);
 }
@@ -981,6 +984,11 @@ void IrisXeFB::setBacklightLevel(UInt32 level, UInt32 maxLevel) {
     if (duty < floor) duty = floor;
     writeReg(TGL_BLC_PWM_DUTY1, (UInt32)duty);
     setProperty("IrisXe-BacklightDuty", (unsigned long long)duty, 32);
+    if (oledLock) {
+        IOLockLock(oledLock);
+        if (oledAwake && oledPanel.state() == 1) oledSet(level, maxLevel);
+        IOLockUnlock(oledLock);
+    }
 }
 
 // ---------------------------------------------------------------- display power (stage A)
@@ -1019,6 +1027,7 @@ void IrisXeFB::setDisplayPower(UInt32 state) {
     if (!mmio || state == powerState) return;
     bool wantOn = (state == 2);
     bool isOn   = (powerState == 2);
+    if (!wantOn) oledPower(false);
 
     if (!wantOn && isOn && state == 1 && sOledDoze) {
         if (fbVA) { sampleScreen(screenSig); haveScreenSig = true; }
@@ -1136,6 +1145,7 @@ void IrisXeFB::setDisplayPower(UInt32 state) {
     }
     powerState = state;
     setProperty("IrisXe-DisplayPower", state, 32);
+    if (wantOn) oledPower(true);
     if (wakeCursor && state == 2) {
         wakeCursor = false;
         cursorHWSetup();        // GGTT entries, display buffer and watermarks after a rebuild
@@ -1445,6 +1455,11 @@ bool IrisXeFB::start(IOService *provider) {
         LOG("display doze: %s", b);
     }
 
+    if (backlight && width == 3456 && height == 2160 &&
+        !PE_parse_boot_argn("-irisxenodpms", nullptr, 0) &&
+        IrisXeOledBrightness::matches(edid, edidLen))
+        oledLock = IOLockAlloc();
+
     if (!super::start(provider)) {
         if (backlight) { backlight->detach(this); OSSafeReleaseNULL(backlight); }
         OSSafeReleaseNULL(mmioMap);
@@ -1452,11 +1467,24 @@ bool IrisXeFB::start(IOService *provider) {
         return false;
     }
 
+    if (oledLock) {
+        IrisXeFB *empty = nullptr;
+        if (__atomic_compare_exchange_n(&oledOwner, &empty, this, false,
+                                        __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
+            oledPower(powerState == 2);
+            sysctl_register_oid(&sysctl__debug_irisxe_oledbl);
+        }
+    }
     LOG("started: %ux%u, EDID %s", width, height, edidLen ? "yes" : "no");
     return true;
 }
 
 void IrisXeFB::stop(IOService *provider) {
+    if (__atomic_load_n(&oledOwner, __ATOMIC_ACQUIRE) == this) {
+        sysctl_unregister_oid(&sysctl__debug_irisxe_oledbl);
+        oledPower(false);
+        __atomic_store_n(&oledOwner, (IrisXeFB *)nullptr, __ATOMIC_RELEASE);
+    }
     if (blTimer) {
         blTimer->cancelTimeout();
         if (getWorkLoop()) getWorkLoop()->removeEventSource(blTimer);
@@ -1477,11 +1505,13 @@ void IrisXeFB::stop(IOService *provider) {
 }
 
 void IrisXeFB::systemWillShutdown(IOOptionBits specifier) {
+    oledPower(false);
     if (backlight) backlight->saveLevel();     // restart / shut down
     super::systemWillShutdown(specifier);
 }
 
 void IrisXeFB::free() {
+    if (oledLock) { IOLockFree(oledLock); oledLock = nullptr; }
     OSSafeReleaseNULL(detailedTimings);
     OSSafeReleaseNULL(bootRegs);
     OSSafeReleaseNULL(bootPHY);
