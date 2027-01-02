@@ -560,10 +560,10 @@ static id newRenderPipeline(id dev, id desc, NSError **err) {
     }
     pthread_mutex_unlock(&lock);
     {
-        [gLastRenderLog release];
-        gLastRenderLog = [[NSString alloc] initWithFormat:@"ok: %@", msg];
+        NSString *full = [NSString stringWithFormat:@"ok: %@", msg];
         [msg release];
-        os_log(gLog, "IrisXeMTL: render pipeline %{public}@", gLastRenderLog);
+        setLastLog(&gLastRenderLog, full);
+        os_log(gLog, "IrisXeMTL: render pipeline %{public}@", full);
         id rp = [gRPipeClass alloc];
         *(XeRPipe **)((char *)rp + ivar_getOffset(gRPipeIvar)) = p;
         return rp;
@@ -573,9 +573,9 @@ out:
     pthread_mutex_unlock(&lock);
     [p->vsBuf release]; [p->psBuf release]; [p->vsScratch release]; [p->psScratch release];
     free(p);
-    [gLastRenderLog release];
-    gLastRenderLog = [[NSString alloc] initWithFormat:@"FAILED: %@", msg];
-    os_log_error(gLog, "IrisXeMTL: render pipeline %{public}@", gLastRenderLog);
+    NSString *full = [NSString stringWithFormat:@"FAILED: %@", msg];
+    setLastLog(&gLastRenderLog, full);
+    os_log_error(gLog, "IrisXeMTL: render pipeline %{public}@", full);
     if (err) *err = [NSError errorWithDomain:@"IrisXeMTL" code:2 userInfo:@{ NSLocalizedDescriptionKey: msg }];
     [msg release];
     return nil;
@@ -597,7 +597,7 @@ static void xe_newRPSOptsHandler(id self, SEL _cmd, id desc, NSUInteger opts, vo
     if (handler) handler(p, nil, e);
     [p release];
 }
-static NSString *xe_lastRenderLog(id self, SEL _cmd) { return gLastRenderLog; }
+static NSString *xe_lastRenderLog(id self, SEL _cmd) { return lastLog(&gLastRenderLog); }
 static void xe_rpipeDealloc(id self, SEL _cmd) {
     XeRPipe *p = rpipe(self);
     if (p) { [p->vsBuf release]; [p->psBuf release]; [p->vsScratch release]; [p->psScratch release]; [p->dev release]; [p->label release]; free(p); }

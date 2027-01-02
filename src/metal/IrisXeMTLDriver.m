@@ -30,6 +30,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include <os/log.h>
+#include <os/lock.h>
 #include <pthread.h>
 
 #define XE_NAME   @"Intel Iris Xe Graphics (IrisXe)"
@@ -422,6 +423,22 @@ static XeCompileFn compilerEntry(NSString **why) {
     return fn;
 }
 static NSString *gLastCompileLog;
+// v0.71.9: the last logs are shared by all threads. Two that made a pipeline at once freed each other's text while it was
+// being printed: the icon service crashed, and System Settings kept empty places for the icons it had asked for
+static os_unfair_lock gLastLogLock = OS_UNFAIR_LOCK_INIT;
+static void setLastLog(NSString **last, NSString *s) {
+    os_unfair_lock_lock(&gLastLogLock);
+    NSString *old = *last;
+    *last = [s retain];
+    os_unfair_lock_unlock(&gLastLogLock);
+    [old release];
+}
+static NSString *lastLog(NSString **last) {
+    os_unfair_lock_lock(&gLastLogLock);
+    NSString *s = [*last retain];
+    os_unfair_lock_unlock(&gLastLogLock);
+    return [s autorelease];
+}
 static void saveFailedAIR(NSData *bc, NSString *name, NSString *kind);   // IrisXeMTLRender.inc
 static bool isTestTool(void) {
     const char *p = getprogname();
@@ -537,11 +554,11 @@ static id compileFunction(id dev, id fn, NSError **err) {
         msg = @"the function has no AIR bitcode";
     } else {
         static uint32_t *code;                       // v0.29.0: up to 256 KB (kernels > 3968 bytes go in a buffer)
-        if (!code) code = malloc(XE_KERNEL_MAX);
         uint32_t dw = 0, info = 0; char log[512];
         uint64_t csamp[4] = { 0 };
         static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
         pthread_mutex_lock(&lock);
+        if (!code) code = malloc(XE_KERNEL_MAX);
         NSString *why = nil;
         XeCompileFn compile = compilerEntry(&why);
         xeCompilerSwitches();                        // v0.61.0 / v0.62.1: irisxe-overlap, irisxe-compiler
@@ -610,12 +627,12 @@ static id compileFunction(id dev, id fn, NSError **err) {
         }
     }
 #endif
-    [gLastCompileLog release];
-    gLastCompileLog = [[NSString alloc] initWithFormat:@"%@: %@", name ?: @"?", msg];
-    os_log(gLog, "IrisXeMTL: compile %{public}@", gLastCompileLog);
+    NSString *full = [NSString stringWithFormat:@"%@: %@", name ?: @"?", msg];
+    setLastLog(&gLastCompileLog, full);
+    os_log(gLog, "IrisXeMTL: compile %{public}@", full);
     if (!pipe && err)
         *err = [NSError errorWithDomain:@"IrisXeMTLCompiler" code:1
-                               userInfo:@{ NSLocalizedDescriptionKey : gLastCompileLog }];
+                               userInfo:@{ NSLocalizedDescriptionKey : full }];
     return pipe;
 }
 static id xe_newCPSWithFunction(id self, SEL _cmd, id fn, NSError **err) { return compileFunction(self, fn, err); }
@@ -650,7 +667,7 @@ static void xe_newCPSWithDescriptorOptsHandler(id self, SEL _cmd, id desc, NSUIn
     if (handler) handler(p, nil, e);
     [p release];
 }
-static NSString *xe_lastCompileLog(id self, SEL _cmd) { return gLastCompileLog; }
+static NSString *xe_lastCompileLog(id self, SEL _cmd) { return lastLog(&gLastCompileLog); }
 
 static void xe_pipeDealloc(id self, SEL _cmd) {
     [*(id *)((char *)self + ivar_getOffset(gPipeCode)) release];
