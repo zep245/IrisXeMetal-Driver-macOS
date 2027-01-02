@@ -1448,7 +1448,9 @@ static bool nvramNamed(const char *p) { return regListedName(CFSTR("IrisXe-Apps"
 // v0.68.25: + iconservicesagent (draws app and file icons for Finder and the Dock: with our device they came out empty
 // - Finder lists without icons, Books without a Dock icon) and every Chromium / Electron GPU helper ("... Helper (GPU)":
 // GitHub Desktop's window stayed empty; Brave's own GPU helper never took our device)
-static const char *kBuiltinNoApps[] = { "Preview", "Photo Booth", "iconservicesagent", NULL };
+// v0.71.11: - iconservicesagent: its icons come out right now, and on the CPU each took about 90 ms, one after another
+// (System Settings after a start: 8 s, and its password dialog waited for the last one)
+static const char *kBuiltinNoApps[] = { "Preview", "Photo Booth", NULL };
 static bool nvramBlocked(const char *p) {
     if (!p) return false;
     if (regListedName(CFSTR("IrisXe-NoApps"), p, true)) return true;

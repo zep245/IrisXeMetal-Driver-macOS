@@ -8,7 +8,7 @@ How the driver works, its source and where it stands: [doc/](doc/README.md). Wha
 
 ## Progress
 
-Rough estimates, updated with each build (v0.71.9):
+Rough estimates, updated with each build (v0.71.11):
 
 ```
 Display (panel, HiDPI, EDID)       ████████████████████ 100%
