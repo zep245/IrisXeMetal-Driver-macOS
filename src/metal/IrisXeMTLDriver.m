@@ -440,6 +440,8 @@ static NSString *lastLog(NSString **last) {
     return [s autorelease];
 }
 static void saveFailedAIR(NSData *bc, NSString *name, NSString *kind);   // IrisXeMTLRender.inc
+static int cachedKernel(XeCompileFn compile, NSData *bc, const char *name, uint32_t *code, uint32_t maxDW, uint32_t *dw,
+                        uint32_t *info, uint64_t *csamp, char *log, size_t logLen);   // IrisXeMTLRender.inc
 static bool isTestTool(void) {
     const char *p = getprogname();
     return p && (!strcmp(p, "irisxe-metaltest") || !strcmp(p, "irisxe-mtkdemo"));
@@ -564,7 +566,7 @@ static id compileFunction(id dev, id fn, NSError **err) {
         xeCompilerSwitches();                        // v0.61.0 / v0.62.1: irisxe-overlap, irisxe-compiler
         int r = -100;
         if (!compile) snprintf(log, sizeof(log), "%s", why.UTF8String ?: "no compiler");
-        else r = compile(bc.bytes, bc.length, name.UTF8String, code, XE_KERNEL_MAX / 4, &dw, &info, csamp, log, sizeof(log));
+        else r = cachedKernel(compile, bc, name.UTF8String, code, XE_KERNEL_MAX / 4, &dw, &info, csamp, log, sizeof(log));
         if (r == 0 && dw * 4 <= XE_INLINE_MAX) pipe = xe_newComputePipelineWithKernel(nil, NULL, [NSData dataWithBytes:code length:dw * 4]);
         else if (r == 0) {
             // a big kernel: its own GPU buffer, sent once (the dispatch only names it);

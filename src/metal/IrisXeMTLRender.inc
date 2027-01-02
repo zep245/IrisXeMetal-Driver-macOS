@@ -172,6 +172,31 @@ static int cachedCompile(XeRenderCompileFn compile, NSData *bc, const char *name
     return 0;
 }
 
+// v0.71.10: kernels go through the same cache. Core Image makes its pipelines again for every context: the icon service
+// compiled 254 times for 25 different kernels. What a kernel's compile returns besides code travels in the info's bytes.
+typedef struct { uint32_t info; uint64_t csamp[4]; } XeKernelInfo;
+_Static_assert(sizeof(XeKernelInfo) <= sizeof(struct XeShaderInfo), "a kernel's info must fit in XeShaderInfo");
+static XeCompileFn gKernelCompile;
+static int compileKernel(const void *bc, size_t len, const char *name, uint32_t *code, uint32_t maxDW, uint32_t *dw,
+                         struct XeShaderInfo *out, char *log, size_t logLen) {
+    XeKernelInfo k = {0};
+    int r = gKernelCompile(bc, len, name, code, maxDW, dw, &k.info, k.csamp, log, logLen);
+    memset(out, 0, sizeof(*out));
+    memcpy(out, &k, sizeof(k));
+    return r;
+}
+static int cachedKernel(XeCompileFn compile, NSData *bc, const char *name, uint32_t *code, uint32_t maxDW, uint32_t *dw,
+                        uint32_t *info, uint64_t *csamp, char *log, size_t logLen) {
+    struct XeShaderInfo si = {0};
+    gKernelCompile = compile;                             // always the same function
+    int r = cachedCompile(compileKernel, bc, name, code, maxDW, dw, &si, log, logLen);
+    XeKernelInfo k;
+    memcpy(&k, &si, sizeof(k));
+    *info = k.info;
+    memcpy(csamp, k.csamp, sizeof(k.csamp));
+    return r;
+}
+
 // ---- pipeline ------------------------------------------------------------------
 typedef struct {
     id dev, label, vsBuf, psBuf;
